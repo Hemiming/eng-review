@@ -30,7 +30,8 @@ main{flex:1;padding:12px 12px calc(env(safe-area-inset-bottom) + 82px)}
 .tick{width:23px;height:23px;flex:0 0 23px;border-radius:8px;border:1.5px solid #33465c;display:flex;align-items:center;justify-content:center;font-size:14px;color:transparent;background:#0f1720}
 .task.done .tick{background:var(--ok);border-color:var(--ok);color:#04240f}
 .task.done .tx{opacity:.5;text-decoration:line-through}
-.task .tx{flex:1;font-size:14.5px}
+.task .tx{flex:1;font-size:14.5px;cursor:pointer}
+.task .tx .ar{color:#5f7488;margin-left:6px;font-size:15px}
 .task .tag{font-size:11px;color:var(--dim);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:2px 7px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
 .chip{background:var(--card2);border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:7px 13px;font-size:13.5px}
@@ -224,7 +225,7 @@ function renderToday(){
   var doneN=0, html='';
   tasks.forEach(function(x){
     var key=k+':'+x.id; var dn=!!S.task[key]; if(dn) doneN++;
-    html+='<div class="task'+(dn?' done':'')+'" data-key="'+key+'"><div class="tick">✓</div><div class="tx">'+esc(x.t)+'</div><div class="tag">'+x.tag+'</div></div>';
+    html+='<div class="task'+(dn?' done':'')+'" data-key="'+key+'" data-id="'+x.id+'"><div class="tick">✓</div><div class="tx">'+esc(x.t)+'<span class="ar">›</span></div><div class="tag">'+x.tag+'</div></div>';
   });
   var todayWords=DATA.words.filter(function(w){ return (w.b==='B1'&&+w.u.charAt(1)===u1)||(w.b==='B3'&&+w.u.charAt(1)===u3); });
   var picks=todayWords.slice(0,10);
@@ -241,10 +242,45 @@ function renderToday(){
    +'<button class="btn ghost wide" onclick="goQuiz()">🎯 来 10 道自测题</button></div>'
    +'<div class="card"><div class="h"><b>总进度</b><small>已标记 '+known+' 个词</small></div><div class="bar"><i style="width:'+pct(known,DATA.words.length)+'%"></i></div></div>';
   Array.prototype.forEach.call($('pg-today').querySelectorAll('.task'),function(el){
-    el.onclick=function(){var key=el.dataset.key; if(S.task[key]){delete S.task[key];el.classList.remove('done');}else{S.task[key]=1;el.classList.add('done'); bumpStreak();} save(); renderToday();};
+    var key=el.dataset.key, id=el.dataset.id, tick=el.querySelector('.tick'), tx=el.querySelector('.tx');
+    if(tick) tick.onclick=function(ev){ ev.stopPropagation(); if(S.task[key]){delete S.task[key]; el.classList.remove('done');} else {S.task[key]=1; el.classList.add('done'); bumpStreak();} save(); renderToday(); };
+    if(tx) tx.onclick=function(){ taskNav(id, t.row); };
   });
   Array.prototype.forEach.call($('pg-today').querySelectorAll('[data-say]'),function(el){ el.onclick=function(){speak(el.dataset.say);}; });
   Array.prototype.forEach.call($('pg-today').querySelectorAll('[data-wb]'),function(el){ el.onclick=function(){ goWords(el.dataset.wb, +el.dataset.wu); }; });
+}
+
+function taskNav(id, row){
+  if(!row) return;
+  if(id==='v'){
+    var book=(row.a.indexOf('B1')>=0||row.a.indexOf('综合1')>=0)?'B1':'B3';
+    var u=(/U(\d)/.exec(row.a)||[])[1];
+    goWords(book, u?+u:0); return;
+  }
+  if(id==='g'){ openDoc('词汇语法专项训练'); return; }
+  if(id==='r'){
+    if(/真题|模拟/.test(row.r)){ openDoc('老师真题练习单'); return; }
+    var b=(row.r.indexOf('B1')>=0||row.r.indexOf('综合1')>=0)?'B1':'B3';
+    var u2=(/U(\d)/.exec(row.r)||[])[1];
+    goWords(b, u2?+u2:0); return;
+  }
+  if(id==='l'){
+    var lb=/^B1/.test(row.l)?'B1':'B3';
+    var lu=(/U(\d)/.exec(row.l)||[])[1];
+    SL.book=lb; SL.unit=lu?+lu:0; switchTab('sleep'); return;
+  }
+  if(id==='rv'){ openDoc('背诵包与打卡表'); return; }
+}
+function openDoc(key){
+  switchTab('docs');
+  var idx=-1;
+  DATA.docs.forEach(function(d,i){ if(idx<0 && (d.t||'').indexOf(key)>=0) idx=i; });
+  if(idx<0) return;
+  var el=$('doc'+idx);
+  if(!el) return;
+  Array.prototype.forEach.call($('pg-docs').querySelectorAll('.doc'),function(x){x.classList.remove('open');});
+  el.classList.add('open');
+  setTimeout(function(){ try{ el.scrollIntoView({behavior:'smooth',block:'start'}); }catch(e){} }, 80);
 }
 
 /* ---------- 单词 ---------- */
@@ -316,10 +352,42 @@ function goQuiz(){ switchTab('quiz'); newQuiz(); }
 /* ---------- 自测 ---------- */
 var Q={list:[],idx:0,score:0,wrong:[],answered:false,mode:'e2c'};
 function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
+function blankWord(sent, word){
+  var BS=String.fromCharCode(92);
+  var special='-/^$*+?.()|[]{}';
+  var w='';
+  for(var i=0;i<word.length;i++){ w += special.indexOf(word.charAt(i))>=0 ? BS+word.charAt(i) : word.charAt(i); }
+  var tries=[w, w.replace(/e$/,'')+'(?:e|es|ed|ing|s)?', w+'(?:s|es|ed|d|ing)?'];
+  for(var k=0;k<tries.length;k++){
+    var re=new RegExp(BS+'b'+tries[k]+BS+'b','i');
+    if(re.test(sent)) return sent.replace(re,'______');
+  }
+  return null;
+}
 function newQuiz(){
-  var pool=DATA.words.slice(); shuffle(pool); pool=pool.slice(0,10);
+  Q.idx=0;Q.score=0;Q.wrong=[];Q.answered=false;Q.picked=null;
+  if(Q.mode==='ex'){
+    var pool=DATA.words.filter(function(w){return w.ex&&w.ex.length;});
+    shuffle(pool);
+    var list=[];
+    for(var i=0;i<pool.length && list.length<10;i++){
+      var w=pool[i], sent=null, cn='';
+      for(var j=0;j<w.ex.length;j++){ var b=blankWord(w.ex[j][0], w.w); if(b){ sent=b; cn=w.ex[j][1]||''; break; } }
+      if(!sent) continue;
+      var all=DATA.words.filter(function(x){return x.id!==w.id && x.w!==w.w;});
+      var same=all.filter(function(x){return x.u===w.u;});
+      shuffle(same); shuffle(all);
+      var others=same.concat(all.filter(function(x){return same.indexOf(x)<0;}));
+      var opts=[w.w].concat(others.slice(0,3).map(function(o){return o.w;}));
+      list.push({w:w,sent:sent,cn:cn,opts:shuffle(opts),ans:w.w});
+    }
+    Q.list=list;
+    renderQuiz();
+    return;
+  }
+  var pool2=DATA.words.slice(); shuffle(pool2); pool2=pool2.slice(0,10);
   var e2c=(Q.mode!=='c2e');
-  Q.list=pool.map(function(w){
+  Q.list=pool2.map(function(w){
     var all=DATA.words.filter(function(x){return x.id!==w.id && (e2c? x.c!==w.c : x.w!==w.w);});
     var same=all.filter(function(x){return x.u===w.u;});
     shuffle(same); shuffle(all);
@@ -328,7 +396,7 @@ function newQuiz(){
     var opts=[ans].concat(others.slice(0,3).map(function(o){return e2c?o.c:o.w;}));
     return {w:w,opts:shuffle(opts),ans:ans};
   });
-  Q.idx=0;Q.score=0;Q.wrong=[];Q.answered=false; renderQuiz();
+  renderQuiz();
 }
 function renderQuiz(){
   if(Q.idx>=Q.list.length){
@@ -340,15 +408,22 @@ function renderQuiz(){
     return;
   }
   var q=Q.list[Q.idx];
-  var modeChips='<div class="chips"><span class="chip'+(Q.mode!=='c2e'?' on':'')+'" data-m="e2c">英 → 中</span><span class="chip'+(Q.mode==='c2e'?' on':'')+'" data-m="c2e">中 → 英</span></div>';
-  var head=(Q.mode==='c2e'?'看中文，选英文':'看英文，选中文');
-  var h='<div class="card">'+modeChips+'<div class="h"><b>第 '+(Q.idx+1)+' 题 / '+Q.list.length+'</b><small>得分 '+Q.score+'</small></div><div class="wcard" style="min-height:150px"><div class="w" style="font-size:'+(Q.mode==='c2e'?26:30)+'px">'+esc(Q.mode==='c2e'?q.w.c:q.w.w)+'</div><div class="p">'+head+'</div></div>';
+  var modeChips='<div class="chips"><span class="chip'+(Q.mode==='e2c'?' on':'')+'" data-m="e2c">英 → 中</span><span class="chip'+(Q.mode==='c2e'?' on':'')+'" data-m="c2e">中 → 英</span><span class="chip'+(Q.mode==='ex'?' on':'')+'" data-m="ex">例句填空</span></div>';
+  var bodyHtml='';
+  if(Q.mode==='ex'){
+    bodyHtml='<div class="wcard" style="min-height:170px"><div style="font-size:17.5px;line-height:1.75;padding:0 4px">'+esc(q.sent).replace('______','<b style="color:var(--acc)">______</b>')+'</div><div class="p" style="margin-top:10px">提示：'+esc(q.w.c)+'　选一个词填进句子</div></div>';
+  } else {
+    var head=(Q.mode==='c2e'?'看中文，选英文':'看英文，选中文');
+    bodyHtml='<div class="wcard" style="min-height:150px"><div class="w" style="font-size:'+(Q.mode==='c2e'?26:30)+'px">'+esc(Q.mode==='c2e'?q.w.c:q.w.w)+'</div><div class="p">'+head+'</div></div>';
+  }
+  var h='<div class="card">'+modeChips+'<div class="h"><b>第 '+(Q.idx+1)+' 题 / '+Q.list.length+'</b><small>得分 '+Q.score+'</small></div>'+bodyHtml;
   q.opts.forEach(function(o,i){
     var cls='opt'; var key=String.fromCharCode(65+i);
     if(Q.answered){ if(o===q.ans) cls+=' right'; else if(o===Q.picked) cls+=' wrong'; }
     h+='<div class="'+cls+'" data-o="'+esc(o)+'"><div class="k">'+key+'</div><div>'+esc(o)+'</div></div>';
   });
   h+='</div>';
+  if(Q.mode==='ex' && Q.answered) h+='<div class="card" style="font-size:13.5px;color:var(--dim)"><b style="color:var(--fg)">'+esc(q.w.w)+'</b> = '+esc(q.w.c)+(q.cn?'<br>'+esc(q.cn):'')+'</div>';
   if(Q.answered) h+='<button class="btn ok wide" onclick="nextQ()">'+(Q.idx+1>=Q.list.length?'看结果':'下一题')+'</button>';
   $('pg-quiz').innerHTML=h;
   Array.prototype.forEach.call($('pg-quiz').querySelectorAll('[data-m]'),function(el){ el.onclick=function(){ Q.mode=el.dataset.m; newQuiz(); }; });
